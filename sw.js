@@ -1,190 +1,133 @@
+// sw.js - Service Worker con Cache API y Background Sync hacia Firestore
 
-// sw.js - Service Worker Completo con Cache y Background Sync
-
-
-// 1. IMPORTAR LIBRERÍA IDB
-
-
+// 1. Importamos la librería idb para acceder a IndexedDB desde el Worker
 importScripts('https://cdn.jsdelivr.net/npm/idb@7/build/umd.js');
 
-
-// 2. CONFIGURACIÓN DE CACHÉ
-
-const CACHE_NAME = 'devconnect-shell-v3';
-
+// 2. Configuración de caché estática (App Shell v2)
+const CACHE_NAME = 'devconnect-shell-v2';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
     '/css/style.css',
     '/js/app.js',
+    '/js/db.js',
+    '/js/firebase-config.js',
     '/manifest.json',
     '/images/icon-192x192.png',
     '/images/icon-512x512.png',
-    //'https://cdn.tailwindcss.com',
-    //'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css'
+    'https://cdn.jsdelivr.net/npm/idb@7/build/umd.js'
 ];
 
+// 3. Constantes de configuración de Cloud Firestore REST API
+const FIREBASE_PROJECT_ID = 'devconnect-pwa';
+const FIRESTORE_COLLECTION = 'posts';
+const FIRESTORE_ENDPOINT = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${FIRESTORE_COLLECTION}`;
 
-// 3. FASE DE INSTALACIÓN (PRECACHÉ)
-
-
+// FASE DE INSTALACIÓN
 self.addEventListener('install', event => {
+    console.log('SW: Guardando recursos estáticos en la caché...');
     event.waitUntil(
         caches.open(CACHE_NAME)
             .then(cache => cache.addAll(STATIC_ASSETS))
             .then(() => self.skipWaiting())
+            .catch(err => console.error('SW: Falló precaché del App Shell:', err))
     );
 });
 
-
-// 4. FASE DE ACTIVACIÓN (TOMA DE CONTROL)
-
-
+// FASE DE ACTIVACIÓN: Limpieza de versiones antiguas
 self.addEventListener('activate', event => {
+    console.log('[SW] Activado y listo.');
     event.waitUntil(
-        self.clients.claim()
+        caches.keys().then(keys => {
+            return Promise.all(
+                keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
+            );
+        }).then(() => self.clients.claim())
     );
 });
 
-
-// 5. FASE FETCH (CACHE FIRST)
-
-
+// FASE FETCH: Estrategia Cache First
 self.addEventListener('fetch', event => {
+    // No interceptamos peticiones que no sean GET ni llamadas directas a las APIs de Google
+    if (
+        event.request.method !== 'GET' ||
+        event.request.url.includes('firestore.googleapis.com') ||
+        event.request.url.includes('googleapis.com')
+    ) {
+        return;
+    }
 
     event.respondWith(
-        caches.match(event.request)
-            .then(responseInCache => {
-
-                // Si el recurso existe en caché, lo devolvemos
-                if (responseInCache) {
-                    console.log(
-                        'SW: Sirviendo desde Caché ->',
-                        event.request.url
-                    );
-
-                    return responseInCache;
-                }
-
-                // Si no existe, intentamos obtenerlo de Internet
-                console.log(
-                    'SW: No está en caché. Buscando en Red ->',
-                    event.request.url
-                );
-
-                return fetch(event.request);
-
-            })
-            .catch(error => {
-
-                console.error(
-                    'SW: Error en fetch y recurso no disponible en caché:',
-                    error
-                );
-
-                throw error;
-
-            })
+        caches.match(event.request).then(cachedResponse => {
+            return cachedResponse || fetch(event.request);
+        })
     );
-
 });
 
-
-
-// 6. EVENTO SYNC (BACKGROUND SYNC)
-
-
+// BACKGROUND SYNC: Sincronización en segundo plano con Cloud Firestore
 self.addEventListener('sync', event => {
+    console.log('[SW-Sync] Evento de sincronización detectado:', event.tag);
 
-    console.log('[SW] Evento Sync disparado:', event.tag);
-
-    if (event.tag === 'sync-nuevos-posts') {
-
-        // Mantiene activo el Service Worker mientras procesa la cola
-        event.waitUntil(enviarPostsEncolados());
-
+    if (event.tag === 'sync-firebase-posts') {
+        event.waitUntil(sincronizarPostsConFirestore());
     }
-
 });
 
-
-
-// 7. FUNCIÓN PARA ENVIAR POSTS ENCOLADOS
-
-
-async function enviarPostsEncolados() {
-
+async function sincronizarPostsConFirestore() {
     try {
-
-        // Abrimos la base de datos IndexedDB
         const db = await idb.openDB('devconnect-db', 2);
-
-        // Recuperamos las publicaciones pendientes
         const postsPendientes = await db.getAll('sync-posts');
 
-        console.log(
-            `[SW] Procesando ${postsPendientes.length} publicaciones pendientes...`
-        );
-
-        // Recorremos las publicaciones pendientes
-        for (const post of postsPendientes) {
-
-            try {
-
-                // Simulación de envío al servidor
-                console.log(
-                    '[SW] Sincronizando con el servidor ->',
-                    post.contenido
-                );
-
-                // En un entorno real se realizaría:
-                //
-                // const respuesta = await fetch('URL_DE_TU_API', {
-                //     method: 'POST',
-                //     body: JSON.stringify(post),
-                //     headers: {
-                //         'Content-Type': 'application/json'
-                //     }
-                // });
-                //
-                // if (!respuesta.ok) {
-                //     throw new Error('Error al enviar la publicación');
-                // }
-
-                // Eliminamos el post de la cola
-                const tx = db.transaction('sync-posts', 'readwrite');
-
-                await tx.objectStore('sync-posts').delete(post.id);
-
-                await tx.done;
-
-                console.log(
-                    `[SW] Post ${post.id} sincronizado y eliminado de la cola.`
-                );
-
-            } catch (errorEnvio) {
-
-                console.error(
-                    '[SW] Error al enviar post individual:',
-                    errorEnvio
-                );
-
-                // Si ocurre un error, el navegador podrá reintentar
-                throw errorEnvio;
-
-            }
-
+        if (postsPendientes.length === 0) {
+            console.log('[SW-Sync] No hay publicaciones pendientes en la cola local.');
+            return;
         }
 
+        console.log(`[SW-Sync] Sincronizando ${postsPendientes.length} publicaciones pendientes...`);
+
+        for (const post of postsPendientes) {
+            // Formateamos el documento para Firestore REST API
+            const payloadFirestore = {
+                fields: {
+                    autor: { stringValue: post.autor || 'Desarrollador PWA' },
+                    contenido: { stringValue: post.contenido },
+                    fecha: { timestampValue: post.fecha || new Date().toISOString() }
+                }
+            };
+
+            const respuesta = await fetch(FIRESTORE_ENDPOINT, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payloadFirestore)
+            });
+
+            if (respuesta.ok) {
+                const data = await respuesta.json();
+                console.log('[SW-Sync] ¡Éxito! Documento creado en Firestore:', data.name);
+
+                // Eliminamos el registro de la cola offline 'sync-posts'
+                const txSync = db.transaction('sync-posts', 'readwrite');
+                await txSync.objectStore('sync-posts').delete(post.id);
+                await txSync.done;
+
+                // Eliminamos también el registro temporal local de 'posts'
+                const txPosts = db.transaction('posts', 'readwrite');
+                await txPosts.objectStore('posts').delete(post.id);
+                await txPosts.done;
+
+                console.log(`[SW-Sync] Publicación ${post.id} retirada de la cola offline.`);
+            } else {
+                const errorDetalle = await respuesta.text();
+                console.error('[SW-Sync] Error devuelto por Firestore REST API:', errorDetalle);
+                throw new Error('Fallo al sincronizar con Firestore');
+            }
+        }
+
+        console.log('[SW-Sync] Cola offline vaciada y sincronizada con éxito.');
     } catch (error) {
-
-        console.error(
-            '[SW] Error general en el proceso de Background Sync:',
-            error
-        );
-
-        throw error;
-
+        console.error('[SW-Sync] Fallo en el proceso de sincronización:', error);
+        throw error; // Permite al navegador reintentar el sync más tarde si la red falló
     }
-
 }
