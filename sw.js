@@ -4,7 +4,8 @@
 importScripts('https://cdn.jsdelivr.net/npm/idb@7/build/umd.js');
 
 // 2. Configuración de caché estática (App Shell v2)
-const CACHE_NAME = 'devconnect-shell-v2';
+const CACHE_NAME = 'devconnect-shell-v4';
+
 const STATIC_ASSETS = [
     '/',
     '/index.html',
@@ -75,7 +76,8 @@ self.addEventListener('sync', event => {
 
 async function sincronizarPostsConFirestore() {
     try {
-        const db = await idb.openDB('devconnect-db', 2);
+     
+        const db = await idb.openDB('devconnect-db');
         const postsPendientes = await db.getAll('sync-posts');
 
         if (postsPendientes.length === 0) {
