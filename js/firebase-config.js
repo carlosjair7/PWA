@@ -13,11 +13,10 @@ const firebaseConfig = {
   };
 
 
-// 2. Inicializamos Firebase
+// Inicializamos Firebase
 firebase.initializeApp(firebaseConfig);
 
-// 3. Obtenemos Firestore
+// Obtenemos referencia al servicio de Cloud Firestore
 const dbFirestore = firebase.firestore();
 
-// 4. Mensaje de confirmación
-console.log('[Firebase] SDK conectado e inicializado correctamente.');
+console.log('[Firebase] Conexión establecida con el proyecto:', firebaseConfig.projectId);
