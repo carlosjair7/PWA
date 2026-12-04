@@ -1,35 +1,39 @@
+// js/db.js - Actualización de estructura para Background Sync
 const DB_NAME = 'devconnect-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Subimos la versión para disparar el upgrade
 const STORE_NAME = 'posts';
+const SYNC_STORE_NAME = 'sync-posts'; // Almacén de cola offline
 
-// Inicialización de la Base de Datos 
 const dbPromise = idb.openDB(DB_NAME, DB_VERSION, {
-    upgrade(db) {
+    upgrade(db, oldVersion) {
+        // Versión 1: Almacén principal
         if (!db.objectStoreNames.contains(STORE_NAME)) {
             db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+        // Versión 2: Almacén de cola para sincronización en segundo plano
+        if (!db.objectStoreNames.contains(SYNC_STORE_NAME)) {
+            db.createObjectStore(SYNC_STORE_NAME, { keyPath: 'id' });
+            console.log('[IndexedDB] Almacén de sincronización "sync-posts" creado.');
         }
     }
 });
 
-// C - CREATE / UPDATE: Guardar un post en IndexedDB 
-async function guardarPost(post) { 
-    const db = await dbPromise; 
-    const tx = db.transaction(STORE_NAME, 'readwrite'); 
-    await tx.objectStore(STORE_NAME).put(post); 
+// Funciones auxiliares para la cola de sincronización
+async function guardarPostSincronizacion(post) {
+    const db = await dbPromise;
+    const tx = db.transaction(SYNC_STORE_NAME, 'readwrite');
+    await tx.objectStore(SYNC_STORE_NAME).put(post);
     await tx.done;
-    console.log('[DB] Post guardado en IndexedDB:', post.id); 
 }
 
-// R - READ: Obtener todos los posts guardados 
-async function obtenerPosts() { 
-    const db = await dbPromise; 
-    return await db.getAll(STORE_NAME); 
+async function obtenerPostsSincronizacion() {
+    const db = await dbPromise;
+    return await db.getAll(SYNC_STORE_NAME);
 }
 
-// D - DELETE: Eliminar un post por su ID 
-async function eliminarPost(id) { 
-    const db = await dbPromise; 
-    const tx = db.transaction(STORE_NAME, 'readwrite'); 
-    await tx.objectStore(STORE_NAME).delete(id); 
-    await tx.done; console.log('[DB] Post eliminado de IndexedDB:', id); 
+async function borrarPostSincronizacion(id) {
+    const db = await dbPromise;
+    const tx = db.transaction(SYNC_STORE_NAME, 'readwrite');
+    await tx.objectStore(SYNC_STORE_NAME).delete(id);
+    await tx.done;
 }
